@@ -1,0 +1,10 @@
+{
+  "name": "levelupprep-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/rules.test.mjs test/api.test.mjs",
+    "setup": "node scripts/setup-cloudflare.mjs"
+  }
+}
