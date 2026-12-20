@@ -100,6 +100,7 @@ The CRM (`quailabs/levelup-crm`, another Worker in the same Cloudflare account) 
 with tuition balance (received money only, plus what waits for the bank), payments with their status, payment plans with
 where each installment stands, and the interest list, read-only. It is off until `npx wrangler secret put HUB_TOKEN` (the same
 value goes into the CRM). No cookie session; never returns passwords, internal admissions notes, attendance or academic checks.
+Families and interest-list entries carry `attribution` (first and last visit: UTM tags, ad click id, referrer, landing page), saved by `attribution.js` on the public pages and sent with the interest forms and the sign-up page.
 
 ## Testing
 

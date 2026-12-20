@@ -485,3 +485,21 @@ test('CRM feed: off without a token, refuses wrong tokens, returns families, enr
   const text = JSON.stringify(snap);
   assert.ok(!text.includes('password') && !text.includes('secret office note'), 'no passwords, no internal notes');
 });
+
+test('marketing attribution: interest forms and sign-ups keep where the family came from, and the CRM feed carries it', async () => {
+  const env = baseEnv();
+  env.HUB_TOKEN = 'hub-secret-token-123';
+  const first = { at: '2026-11-01T17:00:00Z', landing: '/', utm_source: 'google', utm_medium: 'cpc', utm_campaign: 'prep-2028', click_type: 'gclid', click_id: 'g1', junk: 'x' };
+  const last = { at: '2026-11-04T17:00:00Z', landing: '/admissions/', referrer: 'https://leveluphoopsacademy.com/prep/' };
+  const r = await call(env, 'POST', '/api/prep/inquiries', { body: { parentName: 'Ad Parent', parentEmail: 'ad@example.com', attribution: { first, last } }, headers: { 'idempotency-key': 'receipt-attr-0001' } });
+  assert.equal(r.status, 201);
+  await call(env, 'POST', '/api/prep/inquiries', { body: { parentName: 'Plain', parentEmail: 'plain@example.com', attribution: 'not json' }, headers: { 'idempotency-key': 'receipt-attr-0002' } });
+  const s = await call(env, 'POST', '/auth/register', { body: { email: 'signup@prep.test', password: 'correct-horse-battery', parentName: 'Direct', attribution: { first: last, last } } });
+  assert.equal(s.status, 200, s.text);
+
+  const snap = data(await call(env, 'GET', '/hub/snapshot', { headers: { authorization: 'Bearer hub-secret-token-123' } }));
+  const q = snap.inquiries.find((x) => x.email === 'ad@example.com');
+  assert.deepEqual(q.attribution.first, { at: '2026-11-01T17:00:00.000Z', landing: '/', utm_source: 'google', utm_medium: 'cpc', utm_campaign: 'prep-2028', click_type: 'gclid', click_id: 'g1' });
+  assert.equal(snap.inquiries.find((x) => x.email === 'plain@example.com').attribution, null, 'junk is not stored');
+  assert.equal(snap.families.find((f) => f.email === 'signup@prep.test').attribution.first.referrer, 'https://leveluphoopsacademy.com/prep/');
+});

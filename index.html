@@ -254,6 +254,7 @@ textarea { resize: vertical; }
 @media(max-width:600px){.stats-band{grid-template-columns:1fr 1fr;}.card-grid,.prog-grid,.feat-grid,.edu-grid{grid-template-columns:1fr;}.int-form{grid-template-columns:1fr;}.int-form .full,.int-form textarea{grid-column:auto;}.orange-band{padding:28px 24px;}}
 
 </style>
+<script src="/attribution.js" defer></script>
 </head>
 <body>
 <div class="bar">Enrolling for 2028 · Interest List Now Open</div>
@@ -459,6 +460,7 @@ async function handleInterest(e) {
   const btn = e.target.querySelector('.submit-btn');
   btn.textContent = 'Sending...'; btn.disabled = true;
   const data = Object.fromEntries(new FormData(e.target));
+  data.attribution = window.luAttribution?.() ?? undefined;
   try {
     const res = await fetch('/api/prep/inquiries', {
       method: 'POST',

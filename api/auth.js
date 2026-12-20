@@ -2,6 +2,7 @@
 // Roles: parent (self-signup), staff and admin (invite only; the first admin uses env.BOOTSTRAP_TOKEN).
 // Same design as the Level Up Hoops Academy members area, with its own cookie and database.
 import { fail, json, readJson, v } from './http.js';
+import { cleanAttribution } from './attribution.js';
 import { hashPassword, randomToken, sha256hex, timingSafeEqual } from './crypto.js';
 
 export const COOKIE = 'prep_session';
@@ -86,7 +87,7 @@ export async function register(request, db, env, now) {
   const finance = body.bootstrapToken && role === 'admin' ? 1 : 0;
   const stmts = [db.prepare('INSERT INTO users(id,email,password_hash,password_salt,role,finance_access,created_at) VALUES (?,?,?,?,?,?,?)').bind(userId, email, hash, salt, role, finance, iso(now))];
   if (role === 'parent') {
-    stmts.push(db.prepare('INSERT INTO families(id,user_id,parent_name,phone,created_at) VALUES (?,?,?,?,?)').bind(crypto.randomUUID(), userId, parentName, phone, iso(now)));
+    stmts.push(db.prepare('INSERT INTO families(id,user_id,parent_name,phone,attribution,created_at) VALUES (?,?,?,?,?,?)').bind(crypto.randomUUID(), userId, parentName, phone, cleanAttribution(body.attribution), iso(now)));
   }
   if (invite) {
     stmts.push(db.prepare('UPDATE invites SET used_at = ? WHERE token_hash = ?').bind(iso(now), invite.token_hash));
