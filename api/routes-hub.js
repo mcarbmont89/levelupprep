@@ -8,6 +8,7 @@
 // enrollments with tuition balance, payments and the interest list. Never returns passwords, internal admissions
 // notes, attendance or academic checks: the CRM does not need them.
 import { fail, json } from './http.js';
+import { readAttribution } from './attribution.js';
 import { timingSafeEqual } from './crypto.js';
 import { balance, planStatus } from './rules.js';
 import { today } from './util.js';
@@ -31,7 +32,7 @@ export async function snapshot(c) {
   requireHubToken(c.request, c.env);
   const db = c.db;
   const [families, students, applications, enrollments, payments, inquiries, installments] = await Promise.all([
-    all(db, `SELECT f.id, f.parent_name, f.phone, f.waiver_signed, f.created_at, u.email
+    all(db, `SELECT f.id, f.parent_name, f.phone, f.waiver_signed, f.attribution, f.created_at, u.email
                FROM families f JOIN users u ON u.id = f.user_id ORDER BY f.created_at`),
     all(db, 'SELECT id, family_id, first_name, last_name, birth_date, current_grade, gender, active, created_at FROM students ORDER BY created_at'),
     all(db, `SELECT id, family_id, student_id, school_year_id, entry_grade, program, education_provider, funding, status, submitted_at, decided_at, created_at, updated_at
@@ -40,7 +41,7 @@ export async function snapshot(c) {
                FROM enrollments ORDER BY created_at`),
     all(db, `SELECT p.id, p.enrollment_id, e.family_id, p.amount_cents, p.kind, p.method, p.paid_on, p.status, p.confirmed_at, p.created_at
                FROM payments p JOIN enrollments e ON e.id = p.enrollment_id ORDER BY p.paid_on, p.created_at`),
-    all(db, `SELECT id, parent_name, email, phone, student_name, current_grade, entry_grade, program, source, stage, family_id, created_at, updated_at
+    all(db, `SELECT id, parent_name, email, phone, student_name, current_grade, entry_grade, program, source, stage, family_id, attribution, created_at, updated_at
                FROM inquiries ORDER BY created_at`),
     all(db, 'SELECT i.*, e.family_id FROM installments i JOIN enrollments e ON e.id = i.enrollment_id ORDER BY i.due_on, i.seq'),
   ]);
@@ -55,7 +56,7 @@ export async function snapshot(c) {
     brand: 'prep',
     generatedAt: c.now.toISOString(),
     families: families.map((f) => ({
-      id: f.id, parentName: f.parent_name, email: f.email, phone: f.phone, waiverSigned: f.waiver_signed === 1, createdAt: f.created_at,
+      id: f.id, parentName: f.parent_name, email: f.email, phone: f.phone, waiverSigned: f.waiver_signed === 1, attribution: readAttribution(f.attribution), createdAt: f.created_at,
     })),
     students: students.map((s) => ({
       id: s.id, familyId: s.family_id, name: `${s.first_name} ${s.last_name}`.trim(), birthDate: s.birth_date, grade: s.current_grade,
@@ -84,7 +85,7 @@ export async function snapshot(c) {
       .map((i) => ({ ...i, enrollmentId: e.id, familyId: e.family_id }))),
     inquiries: inquiries.map((q) => ({
       id: q.id, parentName: q.parent_name, email: q.email, phone: q.phone, studentName: q.student_name, currentGrade: q.current_grade,
-      entryGrade: q.entry_grade, program: q.program, source: q.source, stage: q.stage, familyId: q.family_id, createdAt: q.created_at, updatedAt: q.updated_at,
+      entryGrade: q.entry_grade, program: q.program, source: q.source, stage: q.stage, familyId: q.family_id, attribution: readAttribution(q.attribution), createdAt: q.created_at, updatedAt: q.updated_at,
     })),
   });
 }

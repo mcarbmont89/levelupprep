@@ -1,5 +1,6 @@
 // Public endpoints: no sign-in needed.
 import { json } from './http.js';
+import { cleanAttribution } from './attribution.js';
 import { parseGrade, parseProgram, parseProvider } from './rules.js';
 import { iso, uuid, yearJson } from './util.js';
 
@@ -97,10 +98,10 @@ async function saveInquiry(request, env, now) {
   const id = uuid();
   try {
     await db.batch([
-      db.prepare(`INSERT INTO inquiries(id,receipt,parent_name,email,phone,student_name,student_age,current_grade,entry_grade,program,education_provider,details,notes,source,stage,family_id,created_at,updated_at)
-                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      db.prepare(`INSERT INTO inquiries(id,receipt,parent_name,email,phone,student_name,student_age,current_grade,entry_grade,program,education_provider,details,notes,source,stage,family_id,attribution,created_at,updated_at)
+                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
         .bind(id, receipt, parentName, email, phone, studentName, age, currentGrade, entryGrade, program, provider,
-          Object.keys(details).length ? JSON.stringify(details) : null, s('notes', 4000), 'website', 'new', family?.id ?? null, iso(now), iso(now)),
+          Object.keys(details).length ? JSON.stringify(details) : null, s('notes', 4000), 'website', 'new', family?.id ?? null, cleanAttribution(f.attribution), iso(now), iso(now)),
       db.prepare('INSERT INTO login_attempts(key,at) VALUES (?,?)').bind(`q:${ip}`, iso(now)),
     ]);
   } catch (e) {

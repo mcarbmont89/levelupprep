@@ -198,6 +198,7 @@ textarea { resize: vertical; }
 
 
 </style>
+<script src="/attribution.js" defer></script>
 </head>
 <body>
 <div class="bar">Enrolling for Fall 2027 · Admissions open November 1</div>
@@ -286,7 +287,7 @@ textarea { resize: vertical; }
 async function submitForm(e){
   e.preventDefault();const form=e.target;const btn=document.getElementById('submitBtn');
   btn.textContent='Sending...';btn.disabled=true;
-  const data={parentName:form.parentName.value,parentEmail:form.parentEmail.value,firstName:form.firstName.value,grade:form.grade.value,notes:form.notes.value};
+  const data={parentName:form.parentName.value,parentEmail:form.parentEmail.value,firstName:form.firstName.value,grade:form.grade.value,notes:form.notes.value,attribution:window.luAttribution?.()??undefined};
   try{
     const res=await fetch('/api/prep/inquiries',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':crypto.randomUUID()},body:JSON.stringify(data)});
     if(res.ok||res.status===201){form.style.display='none';document.getElementById('confirmEmail').textContent=data.parentEmail;document.getElementById('formSuccess').style.display='block';}

@@ -246,7 +246,8 @@ function registerView() {
     field('Mobile phone', h('input', { name: 'phone', type: 'tel', autocomplete: 'tel' })),
     field('Password', h('input', { name: 'password', type: 'password', autocomplete: 'new-password', minlength: 10, required: true }), 'At least 10 characters.'),
     h('button', { class: 'btn', type: 'submit' }, 'Create account')), async (d) => {
-    await api('POST', '/auth/register', d);
+    // Where the family came from (attribution.js on the public pages), for the owner's marketing report.
+    await api('POST', '/auth/register', { ...d, attribution: window.luAttribution?.() ?? undefined });
     await afterLogin();
   });
   authCard('Create your family account', 'A parent or guardian creates the account. You will add each student athlete next.', form, [h('a', { href: '#/' }, 'I already have an account')]);

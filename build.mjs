@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const out = resolve(root, 'dist');
-const entries = ['index.html', '_tokens.css', 'academics', 'admissions', 'athletics', 'coaches', 'members'];
+const entries = ['index.html', '_tokens.css', 'attribution.js', 'academics', 'admissions', 'athletics', 'coaches', 'members'];
 
 await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
