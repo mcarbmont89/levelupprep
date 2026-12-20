@@ -276,7 +276,7 @@ test('money: only the owner; tuition copied at enrollment; payments, refunds, ba
   data(await call(env, 'POST', `/finance/enrollments/${eid}/payments`, { cookie: o, body: { kind: 'deposit', amountCents: 50000, method: 'check', reference: '#1042', paidOn: '2026-12-15' } }));
   data(await call(env, 'POST', `/finance/enrollments/${eid}/payments`, { cookie: o, body: { kind: 'tuition', amountCents: 400000, method: 'provider_funding', paidOn: '2026-12-15' } }));
   const m = data(await call(env, 'POST', `/finance/enrollments/${eid}/payments`, { cookie: o, body: { kind: 'refund', amountCents: 10000, method: 'check', paidOn: '2026-12-15' } }));
-  assert.deepEqual(m.balance, { tuitionCents: 900000, paidCents: 440000, dueCents: 460000, creditCents: 0 });
+  assert.deepEqual(m.balance, { tuitionCents: 900000, paidCents: 440000, dueCents: 460000, creditCents: 0, pendingCents: 0 });
 
   const bal = data(await call(env, 'GET', '/finance/balances', { cookie: o }));
   assert.equal(bal.totals.dueCents, 460000);
@@ -290,6 +290,86 @@ test('money: only the owner; tuition copied at enrollment; payments, refunds, ba
 
   // The family sees its own balance.
   assert.equal(data(await call(env, 'GET', '/enrollments', { cookie: fam.cookie }))[0].balance.dueCents, 260000);
+});
+
+test('tuition installments: plan must match tuition; bank transfers wait for the owner to confirm them', async () => {
+  const env = baseEnv();
+  const o = await owner(env);
+  data(await call(env, 'PATCH', '/admin/school-years/2027-28', { cookie: o, body: { tuitionCents: 900000, depositCents: 50000 } }));
+  const fam = await enrolledFamily(env, o);
+  const eid = fam.enrollment.id;
+  const desk = await signup(env, 'desk@prep.test', 'Desk');
+  env.DB.raw.prepare("UPDATE users SET role = 'admin' WHERE email = 'desk@prep.test'").run();
+
+  // Plan: deposit + 2 installments. Must add up to the tuition.
+  const bad = await call(env, 'PUT', `/finance/enrollments/${eid}/plan`, { cookie: o, body: { installments: [{ dueOn: '2026-12-10', amountCents: 50000 }, { dueOn: '2027-01-10', amountCents: 100000 }] } });
+  assert.equal(code(bad), 'PLAN_TOTAL');
+  const plan = [{ dueOn: '2026-12-10', amountCents: 50000, label: 'Deposit' }, { dueOn: '2027-01-10', amountCents: 425000 }, { dueOn: '2027-02-10', amountCents: 425000 }];
+  assert.equal(code(await call(env, 'PUT', `/finance/enrollments/${eid}/plan`, { cookie: desk, body: { installments: plan } })), 'FORBIDDEN');
+  let m = data(await call(env, 'PUT', `/finance/enrollments/${eid}/plan`, { cookie: o, body: { installments: plan } }));
+  assert.deepEqual(m.plan.map((i) => [i.label, i.status]), [['Deposit', 'overdue'], ['Installment 2', 'due'], ['Installment 3', 'due']], 'today is Dec 15: the deposit date passed');
+
+  // A bank transfer is recorded as pending: it does not lower the balance yet, and the deposit stays overdue.
+  m = data(await call(env, 'POST', `/finance/enrollments/${eid}/payments`, { cookie: o, body: { kind: 'deposit', amountCents: 50000, method: 'bank_transfer', reference: 'Wire 88812', paidOn: '2026-12-14' } }));
+  const transfer = m.payments[0];
+  assert.equal(transfer.status, 'pending');
+  assert.equal(m.balance.paidCents, 0);
+  assert.equal(m.balance.pendingCents, 50000);
+  assert.equal(m.plan[0].status, 'overdue');
+
+  const p = data(await call(env, 'GET', '/finance/pending', { cookie: o }));
+  assert.equal(p.transfers.length, 1);
+  assert.equal(p.transfers[0].reference, 'Wire 88812');
+  assert.equal(p.overdue.length, 1);
+  assert.equal(p.overdue[0].waitingForBankCents, 50000);
+  assert.equal(code(await call(env, 'GET', '/finance/pending', { cookie: desk })), 'FORBIDDEN');
+
+  // The family sees it as being checked, not as paid.
+  let mine = data(await call(env, 'GET', '/enrollments', { cookie: fam.cookie }))[0];
+  assert.equal(mine.balance.paidCents, 0);
+  assert.equal(mine.payments[0].status, 'pending');
+  assert.equal(mine.plan.length, 3);
+
+  // Only money access can confirm; then it counts.
+  assert.equal(code(await call(env, 'POST', `/finance/payments/${transfer.id}/confirm`, { cookie: desk, body: { received: true } })), 'FORBIDDEN');
+  m = data(await call(env, 'POST', `/finance/payments/${transfer.id}/confirm`, { cookie: o, body: { received: true, receivedOn: '2026-12-15' } }));
+  assert.equal(m.payments[0].status, 'received');
+  assert.equal(m.payments[0].confirmedBy, 'owner@prep.test');
+  assert.equal(m.payments[0].paidOn, '2026-12-15');
+  assert.equal(m.balance.paidCents, 50000);
+  assert.equal(m.plan[0].status, 'paid');
+  assert.equal(code(await call(env, 'POST', `/finance/payments/${transfer.id}/confirm`, { cookie: o, body: { received: false } })), 'ALREADY_DECIDED');
+
+  // A transfer that never arrived is rejected and never counts.
+  m = data(await call(env, 'POST', `/finance/enrollments/${eid}/payments`, { cookie: o, body: { kind: 'tuition', amountCents: 425000, method: 'bank_transfer', paidOn: '2026-12-15' } }));
+  const ghost = m.payments.find((x) => x.status === 'pending');
+  m = data(await call(env, 'POST', `/finance/payments/${ghost.id}/confirm`, { cookie: o, body: { received: false, note: 'Not in the bank after 5 days' } }));
+  assert.equal(m.balance.paidCents, 50000);
+  assert.equal(m.balance.pendingCents, 0);
+  mine = data(await call(env, 'GET', '/enrollments', { cookie: fam.cookie }))[0];
+  assert.equal(mine.payments.length, 1, 'the family does not see the rejected transfer');
+
+  // Already in the bank when recorded: received at once. Other methods are always received.
+  m = data(await call(env, 'POST', `/finance/enrollments/${eid}/payments`, { cookie: o, body: { kind: 'tuition', amountCents: 100000, method: 'bank_transfer', inBank: true, paidOn: '2026-12-15' } }));
+  assert.equal(m.balance.paidCents, 150000);
+  const bal = data(await call(env, 'GET', '/finance/balances', { cookie: o }));
+  assert.equal(bal.totals.paidCents, 150000);
+  assert.equal(bal.enrollments[0].hasPlan, true);
+  assert.equal(bal.enrollments[0].nextDueOn, '2027-01-10');
+  const sum = data(await call(env, 'GET', '/finance/summary?from=2026-12-01&to=2026-12-31', { cookie: o }));
+  assert.equal(sum.totalCents, 150000, 'the summary counts only received money');
+
+  // The CRM feed carries the status of each payment and the plan.
+  env.HUB_TOKEN = 'hub-secret-for-tests-0001';
+  const snap = data(await call(env, 'GET', '/hub/snapshot', { headers: { authorization: 'Bearer hub-secret-for-tests-0001' } }));
+  assert.deepEqual(snap.payments.map((x) => x.status).sort(), ['received', 'received', 'rejected']);
+  assert.deepEqual(snap.installments.map((i) => i.status), ['paid', 'partial', 'due']);
+  assert.equal(snap.installments[0].familyId, fam.enrollment.familyId ?? snap.enrollments[0].familyId);
+  assert.equal(snap.enrollments[0].paidCents, 150000);
+
+  // Clearing the plan
+  m = data(await call(env, 'PUT', `/finance/enrollments/${eid}/plan`, { cookie: o, body: { installments: [] } }));
+  assert.deepEqual(m.plan, []);
 });
 
 test('interest list: all three website forms, idempotent, linked to accounts, admin pipeline', async () => {
