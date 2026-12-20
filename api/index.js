@@ -7,6 +7,7 @@ import * as parent from './routes-parent.js';
 import * as staff from './routes-staff.js';
 import * as admin from './routes-admin.js';
 import * as finance from './routes-finance.js';
+import * as hub from './routes-hub.js';
 
 const PREFIX = '/api/v1';
 
@@ -14,6 +15,7 @@ const PREFIX = '/api/v1';
 const routes = [
   ['GET', '/school-years', pub.listSchoolYears, false],
   ['GET', '/calendar', pub.listCalendar, false],
+  ['GET', '/hub/snapshot', hub.snapshot, false], // the owner's CRM, with a shared token (routes-hub.js)
 
   ['POST', '/auth/register', (c) => auth.register(c.request, c.db, c.env, c.now), false],
   ['POST', '/auth/login', (c) => auth.login(c.request, c.db, c.now), false],

@@ -376,3 +376,32 @@ test('withdrawing an enrollment removes the student from rosters', async () => {
   assert.equal(data(await call(env, 'GET', '/staff/roster', { cookie: o })).students.length, 0);
   assert.equal(data(await call(env, 'GET', '/applications', { cookie: fam.cookie }))[0].status, 'withdrawn');
 });
+
+test('CRM feed: off without a token, refuses wrong tokens, returns families, enrollments with balance, payments and interest list', async () => {
+  const env = baseEnv();
+  const hub = (token) => call(env, 'GET', '/hub/snapshot', { headers: token ? { authorization: `Bearer ${token}` } : {} });
+  assert.equal(code(await hub('anything')), 'HUB_OFF');
+  env.HUB_TOKEN = 'hub-secret-token-123';
+  assert.equal(code(await hub()), 'BAD_HUB_TOKEN');
+  assert.equal(code(await hub('hub-secret-token-12')), 'BAD_HUB_TOKEN');
+
+  const o = await owner(env);
+  data(await call(env, 'PATCH', '/admin/school-years/2027-28', { cookie: o, body: { tuitionCents: 900000 } }));
+  const fam = await enrolledFamily(env, o);
+  data(await call(env, 'POST', `/finance/enrollments/${fam.enrollment.id}/payments`, { cookie: o, body: { kind: 'deposit', amountCents: 50000, method: 'check', paidOn: '2026-12-15' } }));
+  env.DB.raw.prepare('UPDATE applications SET internal_note = ? WHERE id = ?').run('secret office note', fam.app.id);
+  await call(env, 'POST', '/api/prep/inquiries', { body: { parentName: 'Rosa Ruiz', parentEmail: 'rosa@example.com', parentPhone: '760-555-0111', firstName: 'Ana', lastName: 'Ruiz', grade: '7th Grade' }, headers: { 'idempotency-key': 'receipt-hub-0001' } });
+
+  const snap = data(await hub('hub-secret-token-123'));
+  assert.equal(snap.brand, 'prep');
+  const f = snap.families.find((x) => x.email === 'parent@prep.test');
+  assert.ok(f);
+  assert.equal(snap.students.find((s) => s.id === fam.student.id).name, 'Jay Diaz');
+  assert.equal(snap.applications.find((a) => a.id === fam.app.id).status, 'enrolled');
+  const e = snap.enrollments.find((x) => x.id === fam.enrollment.id);
+  assert.deepEqual([e.tuitionCents, e.paidCents, e.dueCents, e.familyId], [900000, 50000, 850000, f.id]);
+  assert.ok(snap.payments.some((p) => p.enrollmentId === e.id && p.amountCents === 50000 && p.method === 'check'));
+  assert.ok(snap.inquiries.some((q) => q.email === 'rosa@example.com' && q.stage === 'new'));
+  const text = JSON.stringify(snap);
+  assert.ok(!text.includes('password') && !text.includes('secret office note'), 'no passwords, no internal notes');
+});

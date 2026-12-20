@@ -18,7 +18,7 @@ api/
   routes-finance.js       owner only: tuition, payments, balances
 migrations/               schema (0001) and starting data: 2027–28 and 2028–29 school years (0002)
 members/                  the members pages, one vanilla JS app
-test/                     26 tests, `npm test`, no network
+test/                     27 tests, `npm test`, no network
 scripts/setup-cloudflare.mjs  first deploy in one command
 scripts/smoke.mjs         end-to-end check against a running Worker
 ```
@@ -78,10 +78,17 @@ When a family creates an account with the same email and submits an application,
 The Prep page on the Hoops site (`leveluphoopsacademy.com/prep/`) posts to its own domain, so it still needs a small change there:
 point its form at `https://levelupprep.org/api/prep/inquiries`. That origin is already allowed (CORS; change the list with the `INQUIRY_ORIGINS` var).
 
+## The owner's CRM
+
+The CRM (`quailabs/levelup-crm`, another Worker in the same Cloudflare account) reads this area through a service binding:
+`GET /api/v1/hub/snapshot` with `Authorization: Bearer <HUB_TOKEN>` returns families, students, applications, enrollments
+with tuition balance, payments and the interest list, read-only. It is off until `npx wrangler secret put HUB_TOKEN` (the same
+value goes into the CRM). No cookie session; never returns passwords, internal admissions notes, attendance or academic checks.
+
 ## Testing
 
 ```bash
-npm test                                   # 26 tests, a few seconds
+npm test                                   # 27 tests, a few seconds
 npx wrangler d1 migrations apply prep-db --local
 npx wrangler dev --local                   # needs the d1_databases block that setup writes
 BASE_URL=http://localhost:8787 BOOTSTRAP_TOKEN=... node scripts/smoke.mjs
