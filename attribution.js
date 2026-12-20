@@ -25,16 +25,22 @@
     try { localStorage.setItem(KEY, JSON.stringify(stored)); } catch { /* private mode: still sent with this page's forms */ }
   } catch { stored = null; }
 
-  window.luAttribution = () => stored;
+  // Read again when a form is sent: another tab may have saved a newer campaign visit since this page opened.
+  const current = () => {
+    try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s && s.first) return s; } catch { /* use this page's copy */ }
+    return stored;
+  };
+  window.luAttribution = current;
 
   // Plain HTML forms that post to the site's own form handler get it as a hidden field.
   document.addEventListener('submit', (ev) => {
     const form = ev.target;
-    if (!(form instanceof HTMLFormElement) || !stored) return;
+    const attr = current();
+    if (!(form instanceof HTMLFormElement) || !attr) return;
     const action = form.getAttribute('action') || '';
     if (!action.startsWith('/api/')) return;
     let input = form.querySelector('input[name="_attribution"]');
     if (!input) { input = document.createElement('input'); input.type = 'hidden'; input.name = '_attribution'; form.append(input); }
-    input.value = JSON.stringify(stored);
+    input.value = JSON.stringify(attr);
   }, true);
 })();
