@@ -302,3 +302,10 @@ dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px;
 dl.facts dt { color: var(--muted); font-size: 0.86rem; }
 dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .grid > section + section { margin-top: 0; }
+
+/* payment plan editor */
+.plan-row, .plan-split { display: grid; gap: 8px; align-items: center; }
+.plan-row { grid-template-columns: 220px 170px 130px auto; justify-content: start; }
+.plan-split { grid-template-columns: 80px auto 170px auto; justify-content: start; }
+.plan-row input, .plan-split input { width: 100%; max-width: none; }
+@media (max-width: 640px) { .plan-row { grid-template-columns: 1fr 1fr; } .plan-split { grid-template-columns: 80px 1fr; } }

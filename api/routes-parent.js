@@ -1,7 +1,7 @@
 // Everything a parent does: family profile, student athletes, applications, enrollment, and following their student.
 import { fail, json, readJson, v } from './http.js';
 import { requireRole } from './auth.js';
-import { FUNDING, PROGRAMS, PROVIDERS, attendanceRate, balance, checkTransition, missingForEnroll, missingForSubmit, parentCanEdit } from './rules.js';
+import { FUNDING, PROGRAMS, PROVIDERS, attendanceRate, balance, planStatus, checkTransition, missingForEnroll, missingForSubmit, parentCanEdit } from './rules.js';
 import { auditStmt, currentYear, iso, studentName, today, uuid, yearJson } from './util.js';
 
 const parent = (c) => requireRole(c.auth, 'parent');
@@ -244,13 +244,15 @@ export async function listEnrollments(c) {
       WHERE e.family_id = ? ORDER BY y.starts_on DESC, s.first_name`).bind(a.familyId).all()).results;
   const out = [];
   for (const e of rows) {
-    const pays = (await c.db.prepare('SELECT amount_cents, kind, method, paid_on FROM payments WHERE enrollment_id = ? ORDER BY paid_on').bind(e.id).all()).results;
+    const pays = (await c.db.prepare("SELECT amount_cents, kind, method, paid_on, status FROM payments WHERE enrollment_id = ? AND status <> 'rejected' ORDER BY paid_on").bind(e.id).all()).results;
+    const inst = (await c.db.prepare('SELECT * FROM installments WHERE enrollment_id = ? ORDER BY due_on, seq').bind(e.id).all()).results;
     const att = (await c.db.prepare('SELECT status FROM attendance WHERE enrollment_id = ? AND day >= ?').bind(e.id, addDaysIso(c.now, -30)).all()).results;
     const check = await c.db.prepare('SELECT week_of, status, note FROM academic_checks WHERE enrollment_id = ? ORDER BY week_of DESC LIMIT 1').bind(e.id).first();
     out.push(enrollmentJson(e, {
       studentName: studentName(e), schoolYearName: e.year_name,
       balance: balance(e.tuition_cents, pays),
-      payments: pays.map((p) => ({ amountCents: p.amount_cents, kind: p.kind, method: p.method, paidOn: p.paid_on })),
+      payments: pays.map((p) => ({ amountCents: p.amount_cents, kind: p.kind, method: p.method, paidOn: p.paid_on, status: p.status })),
+      plan: planStatus(inst, pays, today(c.now)).map(({ id, ...i }) => i),
       attendance30d: attendanceRate(att),
       latestCheck: check ? { weekOf: check.week_of, status: check.status, note: check.note } : null,
     }));

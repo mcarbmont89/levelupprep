@@ -78,17 +78,33 @@ When a family creates an account with the same email and submits an application,
 The Prep page on the Hoops site (`leveluphoopsacademy.com/prep/`) posts to its own domain, so it still needs a small change there:
 point its form at `https://levelupprep.org/api/prep/inquiries`. That origin is already allowed (CORS; change the list with the `INQUIRY_ORIGINS` var).
 
+## Tuition: payment plans and bank transfers
+
+Tuition is large and usually paid in installments by bank transfer, so money is only counted once someone sees it in the bank.
+
+- **Payment plan** (Money > student > "Set a payment plan"): the dates and amounts the family agreed to, deposit included.
+  "Fill in" splits the tuition into N monthly installments; each row can be edited. The plan must add up to the tuition.
+  Received money covers installments in date order: each one is paid, part paid, upcoming or **overdue** (its date passed).
+- **Bank transfers start as "Waiting for the bank"**. They do not lower the balance, and the family sees them as "Being checked".
+  Someone with money access confirms each one on the Money page: **Received in bank** (with the date it arrived) or
+  **Not received** (it never counts and the family no longer sees it). Tick "I already see it in the bank" when recording
+  a transfer that is already there. Cash, checks, card at the desk, provider funding and assistance count at once.
+- Money page: transfers to confirm, overdue installments, and per student whether there is a plan and what is next.
+- API (money access only): `PUT /finance/enrollments/:id/plan`, `POST /finance/payments/:id/confirm` `{received, receivedOn?, note?}`,
+  `GET /finance/pending`. Every change is in the audit log with who did it.
+
 ## The owner's CRM
 
 The CRM (`quailabs/levelup-crm`, another Worker in the same Cloudflare account) reads this area through a service binding:
 `GET /api/v1/hub/snapshot` with `Authorization: Bearer <HUB_TOKEN>` returns families, students, applications, enrollments
-with tuition balance, payments and the interest list, read-only. It is off until `npx wrangler secret put HUB_TOKEN` (the same
+with tuition balance (received money only, plus what waits for the bank), payments with their status, payment plans with
+where each installment stands, and the interest list, read-only. It is off until `npx wrangler secret put HUB_TOKEN` (the same
 value goes into the CRM). No cookie session; never returns passwords, internal admissions notes, attendance or academic checks.
 
 ## Testing
 
 ```bash
-npm test                                   # 27 tests, a few seconds
+npm test                                   # 31 tests, a few seconds
 npx wrangler d1 migrations apply prep-db --local
 npx wrangler dev --local                   # needs the d1_databases block that setup writes
 BASE_URL=http://localhost:8787 BOOTSTRAP_TOKEN=... node scripts/smoke.mjs
@@ -98,7 +114,8 @@ BASE_URL=http://localhost:8787 BOOTSTRAP_TOKEN=... node scripts/smoke.mjs
 
 - Real dates of the 2027–28 school year and tuition (placeholders: Aug 9, 2027 to May 26, 2028, tuition unset). The admissions page says Fall 2027, the home page says "Enrolling 2028": both years exist, only 2027–28 is open.
 - Official waiver wording (the page shows a short summary and stores the signed name and date).
-- Online tuition payments (Stripe). Today the owner records cash, check, card at the desk, bank transfer, education provider funding and assistance.
+- Online tuition payments (Stripe, ideally ACH bank debit for the large amounts) as an option per installment. Today the owner records cash, check, card at the desk, bank transfer (confirmed when it is in the bank), education provider funding and assistance.
+- Families reporting "I sent a transfer" themselves, with the reference, so the office only has to confirm it.
 - Sync of the interest list and families to Carlos Dominguez's CRM.
 - Email confirmation on sign-up, emails to families when a decision is made.
 - A shared login with the Hoops members area for families in both programs (today: two accounts, same email allowed).

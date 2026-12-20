@@ -77,6 +77,9 @@ const routes = [
   ['GET', '/finance/enrollments/:id', finance.getEnrollmentMoney, true],
   ['POST', '/finance/enrollments/:id/payments', finance.recordPayment, true],
   ['PUT', '/finance/enrollments/:id/tuition', finance.setEnrollmentTuition, true],
+  ['PUT', '/finance/enrollments/:id/plan', finance.setPlan, true],
+  ['POST', '/finance/payments/:id/confirm', finance.confirmPayment, true],
+  ['GET', '/finance/pending', finance.pending, true],
 ].map(([method, pattern, handler, needsAuth]) => ({
   method, handler, needsAuth, re: new RegExp(`^${pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`),
 }));

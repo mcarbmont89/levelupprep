@@ -326,7 +326,10 @@ async function parentHome() {
         h('dt', {}, 'Attendance, 30 days'), h('dd', {}, e.attendance30d == null ? 'Not taken yet' : `${e.attendance30d}%`),
         h('dt', {}, 'Academic check'), h('dd', {}, checkPill(e.latestCheck?.status), e.latestCheck?.note ? h('span', { class: 'small muted', style: 'display:block' }, e.latestCheck.note) : null),
         e.balance.tuitionCents ? [h('dt', {}, 'Tuition'), h('dd', {}, `${money(e.balance.paidCents)} paid of ${money(e.balance.tuitionCents)}`)] : null,
-        e.balance.dueCents ? [h('dt', {}, 'Balance'), h('dd', {}, h('strong', {}, money(e.balance.dueCents)))] : null),
+        e.balance.dueCents ? [h('dt', {}, 'Balance'), h('dd', {}, h('strong', {}, money(e.balance.dueCents)))] : null,
+        e.balance.pendingCents ? [h('dt', {}, 'Being checked'), h('dd', {}, `${money(e.balance.pendingCents)} sent, waiting for the bank`)] : null,
+        (() => { const next = (e.plan ?? []).find((i) => i.status !== 'paid'); return next ? [h('dt', {}, next.status === 'overdue' ? 'Overdue' : 'Next payment'),
+          h('dd', {}, next.status === 'overdue' ? h('strong', {}, `${money(next.amountCents - next.coveredCents)} since ${fmtShortDay(next.dueOn)}`) : `${money(next.amountCents - next.coveredCents)} by ${fmtShortDay(next.dueOn)}`)] : null; })()),
       h('a', { class: 'btn ghost sm', style: 'margin-top:14px', href: `#/student/${e.id}` }, 'Attendance and checks'))))) : null,
     live.filter((a) => a.status !== 'enrolled').length ? h('section', {}, h('h2', {}, 'Applications'), h('div', { class: 'grid' }, live.filter((a) => a.status !== 'enrolled').map((a) => h('article', { class: 'card' },
       h('div', { class: 'spread' }, h('h3', {}, a.studentName), statusPill(a.status)),
@@ -354,8 +357,11 @@ async function enrollmentView(id) {
     h('section', {}, h('h2', {}, 'Attendance'), byDay.size ? h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, h('th', {}, 'Day'), Object.values(BLOCKS).map((b) => h('th', {}, b)))),
       h('tbody', {}, [...byDay].map(([day, m]) => h('tr', {}, h('td', {}, fmtDay(day)), Object.keys(BLOCKS).map((b) => h('td', {}, m[b] ? MARK[m[b]] : '·'))))))) : empty('Attendance has not been taken yet.')),
-    e.payments.length ? h('section', {}, h('h2', {}, 'Payments received'), h('div', { class: 'list' }, e.payments.map((p) => h('div', { class: 'item' },
-      h('span', { class: 'when' }, fmtShortDay(p.paidOn)), h('span', { class: 'what' }, `${p.kind} · ${p.method.replace('_', ' ')}`), h('strong', {}, money(p.amountCents)))))) : null,
+    e.plan?.length ? h('section', {}, h('h2', {}, 'Payment plan'), h('div', { class: 'list' }, e.plan.map((i) => h('div', { class: 'item' },
+      h('span', { class: 'when' }, fmtShortDay(i.dueOn)), h('span', { class: 'what' }, i.label ?? `Installment ${i.seq}`), instPill(i.status), h('strong', {}, money(i.amountCents)))))) : null,
+    e.payments.length ? h('section', {}, h('h2', {}, 'Payments'), h('div', { class: 'list' }, e.payments.map((p) => h('div', { class: 'item' },
+      h('span', { class: 'when' }, fmtShortDay(p.paidOn)), h('span', { class: 'what' }, `${p.kind} · ${p.method.replace('_', ' ')}`),
+      p.status === 'pending' ? h('span', { class: 'pill warn' }, 'Being checked') : null, h('strong', {}, money(p.amountCents)))))) : null,
   );
 }
 
@@ -710,10 +716,35 @@ async function adminFamily(id) {
 }
 
 // ---------- owner: money ----------
+const PAY_STATUS = { pending: ['warn', 'Waiting for the bank'], received: ['ok', 'Received'], rejected: ['bad', 'Not received'] };
+const INST_STATUS = { paid: ['ok', 'Paid'], partial: ['warn', 'Part paid'], due: ['', 'Upcoming'], overdue: ['bad', 'Overdue'] };
+const payPill = (st) => { const [tone, label] = PAY_STATUS[st] ?? ['', st]; return h('span', { class: `pill ${tone}` }, label); };
+const instPill = (st) => { const [tone, label] = INST_STATUS[st] ?? ['', st]; return h('span', { class: `pill ${tone}` }, label); };
+const usd = (text) => Math.round(Number(String(text).replace(/[$,\s]/g, '')) * 100);
+
+/** "Received" / "Not received" buttons for a transfer waiting for the bank. */
+function confirmButtons(p, after) {
+  return h('span', { class: 'row', style: 'gap:6px' },
+    h('button', { class: 'btn sm', type: 'button', onclick: (ev) => act(ev.currentTarget, async () => {
+      const on = prompt('Date the money arrived in the bank (YYYY-MM-DD):', todayYmd());
+      if (on === null) return;
+      await api('POST', `/finance/payments/${p.id}/confirm`, { received: true, receivedOn: on });
+      toast('Marked as received.');
+      after();
+    }) }, 'Received in bank'),
+    h('button', { class: 'btn ghost sm', type: 'button', onclick: (ev) => act(ev.currentTarget, async () => {
+      const note = prompt('Why was it not received? (optional)', '');
+      if (note === null) return;
+      await api('POST', `/finance/payments/${p.id}/confirm`, { received: false, note: note || null });
+      toast('Marked as not received.');
+      after();
+    }) }, 'Not received'));
+}
+
 async function moneyView(enrollmentId) {
   if (enrollmentId) return tuitionView(enrollmentId);
   const t = todayYmd();
-  const [bal, sum] = await Promise.all([api('GET', '/finance/balances'), api('GET', `/finance/summary?from=${t.slice(0, 4)}-01-01&to=${t}`)]);
+  const [bal, sum, todo] = await Promise.all([api('GET', '/finance/balances'), api('GET', `/finance/summary?from=${t.slice(0, 4)}-01-01&to=${t}`), api('GET', '/finance/pending')]);
   render(
     pageHead('Owner only', 'Money', `${bal.schoolYear.name}. Only your account sees this page.`,
       h('a', { class: 'btn ghost', href: '/api/v1/finance/balances?format=csv' }, 'Balances CSV'),
@@ -721,46 +752,126 @@ async function moneyView(enrollmentId) {
     h('div', { class: 'kpis' },
       h('div', { class: 'kpi' }, h('div', { class: 'kpi-label' }, 'Tuition billed'), h('div', { class: 'kpi-value' }, money(bal.totals.tuitionCents))),
       h('div', { class: 'kpi ok' }, h('div', { class: 'kpi-label' }, 'Received'), h('div', { class: 'kpi-value' }, money(bal.totals.paidCents))),
-      h('div', { class: `kpi ${bal.totals.dueCents ? 'warn' : ''}` }, h('div', { class: 'kpi-label' }, 'Still due'), h('div', { class: 'kpi-value' }, money(bal.totals.dueCents))),
+      h('div', { class: `kpi ${bal.totals.pendingCents ? 'warn' : ''}` }, h('div', { class: 'kpi-label' }, 'Waiting for the bank'), h('div', { class: 'kpi-value' }, money(bal.totals.pendingCents)), h('div', { class: 'kpi-note' }, `${todo.transfers.length} transfers to confirm`)),
+      h('div', { class: `kpi ${bal.totals.overdueCents ? 'bad' : ''}` }, h('div', { class: 'kpi-label' }, 'Overdue installments'), h('div', { class: 'kpi-value' }, money(bal.totals.overdueCents))),
+      h('div', { class: `kpi ${bal.totals.dueCents ? 'warn' : ''}` }, h('div', { class: 'kpi-label' }, 'Still due this year'), h('div', { class: 'kpi-value' }, money(bal.totals.dueCents))),
       h('div', { class: 'kpi' }, h('div', { class: 'kpi-label' }, `Received in ${t.slice(0, 4)}`), h('div', { class: 'kpi-value' }, money(sum.totalCents)), h('div', { class: 'kpi-note' }, `${sum.count} payments`))),
+    todo.transfers.length ? h('section', {}, h('h2', {}, 'Transfers to confirm'),
+      h('p', { class: 'muted small', style: 'margin-bottom:10px' }, 'Check the bank. Only money marked as received counts toward the family’s balance.'),
+      h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', {}, 'Sent'), h('th', {}, 'Student'), h('th', {}, 'Reference'), h('th', { class: 'num' }, 'Amount'), h('th', {}, ''))),
+        h('tbody', {}, todo.transfers.map((p) => h('tr', {}, h('td', {}, fmtShortDay(p.paidOn)),
+          h('td', {}, h('a', { href: `#/admin/money/${p.enrollmentId}` }, h('strong', {}, p.studentName)), h('div', { class: 'small muted' }, p.parentName)),
+          h('td', { class: 'small' }, p.reference ?? ''), h('td', { class: 'num' }, money(p.amountCents)), h('td', {}, confirmButtons(p, () => moneyView())))))))) : null,
+    todo.overdue.length ? h('section', {}, h('h2', {}, 'Overdue installments'), h('div', { class: 'table-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Due'), h('th', {}, 'Student'), h('th', {}, 'Installment'), h('th', { class: 'num' }, 'Owed'), h('th', {}, ''))),
+      h('tbody', {}, todo.overdue.map((i) => h('tr', {}, h('td', {}, fmtShortDay(i.dueOn)),
+        h('td', {}, h('a', { href: `#/admin/money/${i.enrollmentId}` }, h('strong', {}, i.studentName)), h('div', { class: 'small muted' }, i.parentName)),
+        h('td', {}, i.label ?? `Installment ${i.seq}`), h('td', { class: 'num' }, money(i.owedCents)),
+        h('td', { class: 'small muted' }, i.waitingForBankCents ? `${money(i.waitingForBankCents)} waiting for the bank` : ''))))))) : null,
     bal.enrollments.some((r) => !r.tuitionCents) ? h('div', { class: 'notice warn', style: 'margin-bottom:16px' }, 'Some students enrolled before the yearly tuition was set, so their tuition is $0. Open each one to set it, and set the yearly tuition in Settings so new enrollments get it.') : null,
-    bal.enrollments.length ? h('div', { class: 'table-wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, h('th', {}, 'Student'), h('th', {}, 'Parent'), h('th', { class: 'num' }, 'Tuition'), h('th', { class: 'num' }, 'Paid'), h('th', { class: 'num' }, 'Due'))),
+    h('section', {}, h('h2', {}, 'Balances'), bal.enrollments.length ? h('div', { class: 'table-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Student'), h('th', {}, 'Parent'), h('th', { class: 'num' }, 'Tuition'), h('th', { class: 'num' }, 'Paid'), h('th', { class: 'num' }, 'Due'), h('th', {}, 'Plan'))),
       h('tbody', {}, bal.enrollments.map((r) => h('tr', {}, h('td', {}, h('a', { href: `#/admin/money/${r.enrollmentId}` }, h('strong', {}, r.studentName))), h('td', { class: 'small' }, r.parentName),
-        h('td', { class: 'num' }, money(r.tuitionCents)), h('td', { class: 'num' }, money(r.paidCents)), h('td', { class: 'num' }, r.dueCents ? h('strong', {}, money(r.dueCents)) : '·')))))) : empty('No enrolled students yet.'),
+        h('td', { class: 'num' }, money(r.tuitionCents)), h('td', { class: 'num' }, money(r.paidCents), r.pendingCents ? h('div', { class: 'small muted' }, `+ ${money(r.pendingCents)} to confirm`) : null),
+        h('td', { class: 'num' }, r.dueCents ? h('strong', {}, money(r.dueCents)) : '·'),
+        h('td', { class: 'small' }, !r.hasPlan ? h('span', { class: 'muted' }, 'No plan') : r.overdueCents ? h('span', { class: 'pill bad' }, `${money(r.overdueCents)} overdue`) : r.nextDueOn ? `Next ${fmtShortDay(r.nextDueOn)}` : h('span', { class: 'pill ok' }, 'Done'))))))) : empty('No enrolled students yet.')),
   );
 }
 
 async function tuitionView(id) {
   const m = await api('GET', `/finance/enrollments/${id}`);
+  const again = () => tuitionView(id);
+  const inBank = h('label', { class: 'check', hidden: true }, h('input', { type: 'checkbox', name: 'inBank' }), 'I already see it in the bank');
+  const methodSel = sel('method', { check: 'Check', cash: 'Cash', card: 'Card at the desk', bank_transfer: 'Bank transfer', provider_funding: 'Education provider funding', assistance: 'Financial assistance' }, 'check',
+    { onchange: (ev) => { inBank.hidden = ev.currentTarget.value !== 'bank_transfer'; } });
   const pay = onSubmit(h('form', { class: 'stack' },
     h('div', { class: 'fields-2' },
       field('Kind', sel('kind', { tuition: 'Tuition', deposit: 'Deposit', fee: 'Fee', refund: 'Refund' }, 'tuition')),
       field('Amount (USD)', h('input', { name: 'amount', inputmode: 'decimal', required: true, placeholder: '500.00' })),
-      field('Method', sel('method', { check: 'Check', cash: 'Cash', card: 'Card at the desk', bank_transfer: 'Bank transfer', provider_funding: 'Education provider funding', assistance: 'Financial assistance' }, 'check')),
-      field('Date received', h('input', { name: 'paidOn', type: 'date', value: todayYmd() }))),
-    field('Reference', h('input', { name: 'reference', placeholder: 'Check number, provider PO…' })),
+      field('Method', methodSel),
+      field('Date sent or received', h('input', { name: 'paidOn', type: 'date', value: todayYmd() }))),
+    field('Reference', h('input', { name: 'reference', placeholder: 'Check number, wire reference, provider PO…' })),
+    inBank,
+    h('p', { class: 'small muted' }, 'A bank transfer waits as "Waiting for the bank" until you confirm the money arrived.'),
     h('button', { class: 'btn', type: 'submit' }, 'Record')), async (d) => {
-    const cents = Math.round(Number(d.amount.replace(/[$,]/g, '')) * 100);
+    const cents = usd(d.amount);
     if (!Number.isFinite(cents) || cents <= 0) throw new Error('Enter an amount like 500 or 500.00.');
-    await api('POST', `/finance/enrollments/${id}/payments`, { kind: d.kind, amountCents: cents, method: d.method, paidOn: d.paidOn, reference: d.reference || null });
+    await api('POST', `/finance/enrollments/${id}/payments`, { kind: d.kind, amountCents: cents, method: d.method, paidOn: d.paidOn, reference: d.reference || null, inBank: d.inBank === 'on' || d.inBank === true });
     toast('Recorded.');
-    tuitionView(id);
+    again();
   });
   const tuition = onSubmit(h('form', { class: 'row' },
     h('input', { name: 'amount', inputmode: 'decimal', style: 'max-width:180px', value: (m.balance.tuitionCents / 100).toFixed(2), 'aria-label': 'Tuition for this student' }),
     h('input', { name: 'note', style: 'max-width:260px', placeholder: 'Reason (scholarship, sibling…)' }),
     h('button', { class: 'btn ghost sm', type: 'submit' }, 'Change tuition')), async (d) => {
-    await api('PUT', `/finance/enrollments/${id}/tuition`, { tuitionCents: Math.round(Number(d.amount.replace(/[$,]/g, '')) * 100), note: d.note || null });
+    await api('PUT', `/finance/enrollments/${id}/tuition`, { tuitionCents: usd(d.amount), note: d.note || null });
     toast('Tuition updated.');
-    tuitionView(id);
+    again();
   });
+
+  // Payment plan: quick split, then each date and amount can be edited before saving.
+  const rowsBox = h('div', { class: 'stack', style: 'gap:8px' });
+  const totalNote = h('p', { class: 'small muted' });
+  const addRow = (i = {}) => {
+    const row = h('div', { class: 'plan-row' },
+      h('input', { name: 'label', placeholder: 'Installment', value: i.label ?? '', 'aria-label': 'Name' }),
+      h('input', { name: 'dueOn', type: 'date', required: true, value: i.dueOn ?? '', 'aria-label': 'Due date' }),
+      h('input', { name: 'amount', inputmode: 'decimal', required: true, value: i.amountCents ? (i.amountCents / 100).toFixed(2) : '', 'aria-label': 'Amount (USD)', oninput: recount }),
+      h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { row.remove(); recount(); } }, 'Remove'));
+    rowsBox.append(row);
+  };
+  function recount() {
+    const total = [...rowsBox.querySelectorAll('input[name=amount]')].reduce((s2, el) => s2 + (usd(el.value) || 0), 0);
+    const diff = m.balance.tuitionCents - total;
+    totalNote.textContent = `Plan total ${money(total)} of ${money(m.balance.tuitionCents)} tuition${diff ? ` (${diff > 0 ? 'missing' : 'over by'} ${money(Math.abs(diff))})` : '. Matches.'}`;
+  }
+  m.plan.forEach((i) => addRow(i));
+  recount();
+  const split = onSubmit(h('form', { class: 'plan-split' },
+    h('input', { name: 'n', type: 'number', min: 1, max: 24, value: 10, style: 'max-width:90px', 'aria-label': 'Number of installments' }),
+    h('span', { class: 'small muted' }, 'monthly installments from'),
+    h('input', { name: 'first', type: 'date', required: true, value: todayYmd(), 'aria-label': 'First due date' }),
+    h('button', { class: 'btn ghost sm', type: 'submit' }, 'Fill in')), async (d) => {
+    const n = Number(d.n);
+    if (!(n >= 1 && n <= 24)) throw new Error('Choose 1 to 24 installments.');
+    const total = m.balance.tuitionCents;
+    const base = Math.floor(total / n);
+    const [y, mo, day] = d.first.split('-').map(Number);
+    rowsBox.replaceChildren();
+    for (let k = 0; k < n; k++) {
+      const mm = mo - 1 + k; const yy = y + Math.floor(mm / 12); const mon = (mm % 12) + 1;
+      const last = new Date(Date.UTC(yy, mon, 0)).getUTCDate();
+      addRow({ dueOn: `${yy}-${String(mon).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`, amountCents: base + (k === 0 ? total - base * n : 0) });
+    }
+    recount();
+  });
+  const savePlan = h('button', { class: 'btn', type: 'button', onclick: (ev) => act(ev.currentTarget, async () => {
+    const installments = [...rowsBox.querySelectorAll('.plan-row')].map((r) => ({
+      label: r.querySelector('[name=label]').value.trim() || null, dueOn: r.querySelector('[name=dueOn]').value, amountCents: usd(r.querySelector('[name=amount]').value),
+    }));
+    await api('PUT', `/finance/enrollments/${id}/plan`, { installments });
+    again();
+  }, 'Payment plan saved.') }, 'Save plan');
+
   render(
-    pageHead('Owner only', m.studentName, `${money(m.balance.paidCents)} received of ${money(m.balance.tuitionCents)}. Due: ${money(m.balance.dueCents)}.`, h('a', { class: 'btn ghost', href: '#/admin/money' }, 'All balances')),
-    h('section', { class: 'card' }, h('h3', { style: 'margin-bottom:12px' }, 'Record a payment'), pay),
-    h('section', { class: 'card' }, h('h3', { style: 'margin-bottom:12px' }, 'Tuition for this student'), tuition),
+    pageHead('Owner only', m.studentName, `${money(m.balance.paidCents)} received of ${money(m.balance.tuitionCents)}. Due: ${money(m.balance.dueCents)}.${m.balance.pendingCents ? ` ${money(m.balance.pendingCents)} waiting for the bank.` : ''}`, h('a', { class: 'btn ghost', href: '#/admin/money' }, 'All balances')),
+    m.plan.length ? h('section', {}, h('h2', {}, 'Payment plan'), h('div', { class: 'table-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Due'), h('th', {}, 'Installment'), h('th', { class: 'num' }, 'Amount'), h('th', { class: 'num' }, 'Covered'), h('th', {}, ''))),
+      h('tbody', {}, m.plan.map((i) => h('tr', {}, h('td', {}, fmtShortDay(i.dueOn)), h('td', {}, i.label ?? `Installment ${i.seq}`),
+        h('td', { class: 'num' }, money(i.amountCents)), h('td', { class: 'num' }, money(i.coveredCents)), h('td', {}, instPill(i.status)))))))) : null,
     h('section', {}, h('h2', {}, 'Payments'), m.payments.length ? h('div', { class: 'list' }, m.payments.map((p) => h('div', { class: 'item' },
-      h('span', { class: 'when' }, fmtShortDay(p.paidOn)), h('span', { class: 'what' }, [p.kind, p.method.replace('_', ' '), p.reference].filter(Boolean).join(' · ')), h('strong', {}, money(p.amountCents))))) : empty('No payments yet.')),
+      h('span', { class: 'when' }, fmtShortDay(p.paidOn)),
+      h('span', { class: 'what' }, [p.kind, p.method.replace('_', ' '), p.reference].filter(Boolean).join(' · '), p.note ? h('span', { class: 'small muted', style: 'display:block' }, p.note) : null),
+      p.method === 'bank_transfer' || p.status !== 'received' ? payPill(p.status) : null,
+      p.status === 'pending' ? confirmButtons(p, again) : null,
+      h('strong', {}, money(p.amountCents))))) : empty('No payments yet.')),
+    h('section', { class: 'card' }, h('h3', { style: 'margin-bottom:12px' }, 'Record a payment'), pay),
+    h('section', { class: 'card' }, h('h3', { style: 'margin-bottom:6px' }, m.plan.length ? 'Change the payment plan' : 'Set a payment plan'),
+      h('p', { class: 'small muted', style: 'margin-bottom:12px' }, 'The dates and amounts the family agreed to pay, deposit included. They must add up to the tuition. Money received covers them in date order.'),
+      split, h('div', { style: 'height:12px' }), rowsBox, h('div', { class: 'row', style: 'gap:8px;margin-top:10px' },
+        h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { addRow(); recount(); } }, 'Add a row'), totalNote, h('span', { style: 'flex:1' }), savePlan)),
+    h('section', { class: 'card' }, h('h3', { style: 'margin-bottom:12px' }, 'Tuition for this student'), tuition),
   );
 }
 

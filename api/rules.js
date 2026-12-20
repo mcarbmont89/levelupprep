@@ -73,10 +73,42 @@ export function missingForEnroll(family) {
 }
 
 // ---------- money ----------
-/** Balance for one enrollment: tuition minus everything received (refunds are negative payments). */
+/** Only money confirmed in hand counts. Payments recorded before the status existed have none and count. */
+export const isReceived = (p) => (p.status ?? 'received') === 'received';
+
+/** Balance for one enrollment: tuition minus everything received (refunds are negative payments).
+ *  Bank transfers still waiting for confirmation are shown apart as pendingCents and do not lower what is due. */
 export function balance(tuitionCents, payments) {
-  const paid = payments.reduce((s, p) => s + p.amount_cents, 0);
-  return { tuitionCents, paidCents: paid, dueCents: Math.max(0, tuitionCents - paid), creditCents: Math.max(0, paid - tuitionCents) };
+  const paid = payments.filter(isReceived).reduce((s, p) => s + p.amount_cents, 0);
+  const pending = payments.filter((p) => p.status === 'pending').reduce((s, p) => s + p.amount_cents, 0);
+  return { tuitionCents, paidCents: paid, dueCents: Math.max(0, tuitionCents - paid), creditCents: Math.max(0, paid - tuitionCents), pendingCents: pending };
+}
+
+/** Where each installment of a payment plan stands. Received money (net of refunds) covers installments in date order.
+ *  status: paid, partial (some money in, due date not passed), due (nothing yet, not late), overdue (date passed and not covered). */
+export function planStatus(installments, payments, todayYmd) {
+  let left = Math.max(0, payments.filter(isReceived).reduce((s, p) => s + p.amount_cents, 0));
+  return [...installments].sort((a, b) => a.due_on.localeCompare(b.due_on) || a.seq - b.seq).map((i) => {
+    const covered = Math.min(left, i.amount_cents);
+    left -= covered;
+    const status = covered >= i.amount_cents ? 'paid' : i.due_on < todayYmd ? 'overdue' : covered > 0 ? 'partial' : 'due';
+    return { id: i.id, seq: i.seq, label: i.label, dueOn: i.due_on, amountCents: i.amount_cents, coveredCents: covered, status };
+  });
+}
+
+/** Split an amount into n installments, one month apart, the cents left over on the first one. */
+export function splitPlan(totalCents, n, firstDueOn) {
+  if (!Number.isInteger(n) || n < 1 || n > 24) throw new Error('n must be 1 to 24');
+  const base = Math.floor(totalCents / n);
+  const [y, m, d] = firstDueOn.split('-').map(Number);
+  return Array.from({ length: n }, (_, k) => {
+    const mm = m - 1 + k;
+    const year = y + Math.floor(mm / 12);
+    const month = (mm % 12) + 1;
+    const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const day = Math.min(d, last);
+    return { dueOn: `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`, amountCents: base + (k === 0 ? totalCents - base * n : 0) };
+  });
 }
 
 // ---------- attendance ----------
